@@ -21,6 +21,12 @@ sealed class PreviewPanel : Panel
     FontSheet? _sheet;
     string? _message;
     bool _busy;
+    bool _ctxBlocked;
+    readonly ContextMenuStrip _menu = new();
+    readonly ToolStripMenuItem _miCopy;
+
+    /// <summary>Сообщение для строки состояния (скопировано / ошибка).</summary>
+    public event Action<string>? CharCopied;
 
     public PreviewPanel()
     {
@@ -28,6 +34,57 @@ sealed class PreviewPanel : Panel
         ResizeRedraw = true;
         AutoScroll = true;
         BackColor = Color.White;
+
+        _miCopy = new ToolStripMenuItem("Копировать символ", null, (_, _) => CopySelected());
+        _menu.Items.Add(_miCopy);
+        _menu.Opening += (_, e) =>
+        {
+            bool none = _sheet == null || _sheet.Selected < 0 || _ctxBlocked;
+            _ctxBlocked = false;
+            e.Cancel = none;
+            if (!none) _miCopy.Text = "Копировать символ " + Describe(_sheet!.GetCode(_sheet.Selected));
+        };
+        ContextMenuStrip = _menu;
+    }
+
+    static string Describe(int code) =>
+        code <= 0x20 || (code >= 0x7F && code <= 0x9F)
+            ? $"(U+{code:X4})"
+            : $"«{char.ConvertFromUtf32(code)}» (U+{code:X4})";
+
+    void CopySelected()
+    {
+        if (_sheet == null || _sheet.Selected < 0) return;
+        int code = _sheet.GetCode(_sheet.Selected);
+        try
+        {
+            Clipboard.SetDataObject(_sheet.GetCopyText(_sheet.Selected), true, 5, 50);
+            CharCopied?.Invoke("Скопировано в буфер обмена: " + Describe(code));
+        }
+        catch (Exception ex)
+        {
+            CharCopied?.Invoke("Не удалось скопировать: " + ex.Message);
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (_sheet == null || (e.Button != MouseButtons.Left && e.Button != MouseButtons.Right)) return;
+        int i = _sheet.HitTest(e.X, e.Y - AutoScrollPosition.Y);
+        if (e.Button == MouseButtons.Right) _ctxBlocked = i < 0;
+        if (i >= 0 && i != _sheet.Selected)
+        {
+            _sheet.Selected = i;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left || _sheet == null) return;
+        if (_sheet.HitTest(e.X, e.Y - AutoScrollPosition.Y) >= 0) CopySelected();
     }
 
     public void SetSheet(FontSheet? sheet, string? message)
@@ -239,6 +296,7 @@ sealed class MainForm : Form
         Controls.Add(tool);
 
         _list.DrawItem += List_DrawItem;
+        _preview.CharCopied += msg => _lblStatus.Text = msg;
         _list.ContextMenuStrip = _menu;
         _list.MouseDown += (_, e) =>
         {

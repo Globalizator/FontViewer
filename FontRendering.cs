@@ -102,6 +102,14 @@ sealed class LoadedFont : IDisposable
         return _codes;
     }
 
+    /// <summary>Текст для буфера обмена (для FON - символ в кодировке шрифта переводится в Unicode).</summary>
+    public string CopyText(int code)
+    {
+        if (!Entry.IsRaster) return char.ConvertFromUtf32(code);
+        try { return _enc.GetString(new[] { (byte)code }); }
+        catch { return ((char)code).ToString(); }
+    }
+
     public string GlyphText(int code) =>
         Entry.IsRaster ? ((char)code).ToString() : char.ConvertFromUtf32(code);
 
@@ -237,6 +245,24 @@ sealed class FontSheet : IDisposable
     public int Height { get; private set; }
     public int Cols { get; private set; }
 
+    /// <summary>Индекс выбранной ячейки таблицы (-1 - нет).</summary>
+    public int Selected = -1;
+
+    public int GetCode(int index) => _codes[index];
+    public string GetCopyText(int index) => _font.CopyText(_codes[index]);
+
+    /// <summary>Ячейка таблицы под точкой (x - в окне, contentY - с учётом прокрутки), либо -1.</summary>
+    public int HitTest(int x, int contentY)
+    {
+        int m = S(12);
+        if (contentY < _gridTop || x < m || Cols == 0) return -1;
+        int c = (x - m) / _cellW;
+        int r = (contentY - _gridTop) / _cellH;
+        if (c >= Cols) return -1;
+        int i = r * Cols + c;
+        return i >= 0 && i < _codes.Length ? i : -1;
+    }
+
     int S(int v) => (int)Math.Round(v * _k);
 
     public int PreferredWidth => 2 * S(12) + (_fixedCols > 0 ? _fixedCols : 16) * _cellW;
@@ -314,12 +340,14 @@ sealed class FontSheet : IDisposable
         using var hexBr = new SolidBrush(Color.FromArgb(30, 90, 170));
         using var rulePen = new Pen(Color.FromArgb(200, 200, 200));
         using var gridPen = new Pen(Color.FromArgb(215, 215, 215));
+        using var selBr = new SolidBrush(Color.FromArgb(205, 225, 250));
+        using var selPen = new Pen(Color.FromArgb(50, 110, 200), 1.5f);
 
         g.DrawString(_title, _titleFont, foreBr, new RectangleF(m, _titleY + oy, Width - 2 * m, S(30)), _sfTrim);
         g.DrawString(_info, _infoFont, grayBr, new RectangleF(m, _infoY + oy, Width - 2 * m, S(20)), _sfTrim);
         _font.Draw(g, _sample, _samplePx, fore, m, _sampleY + oy, Width - 2 * m);
         g.DrawLine(rulePen, m, _ruleY + oy, Width - m, _ruleY + oy);
-        g.DrawString("Таблица символов  (сверху HEX, снизу DEC)", _infoFont, grayBr,
+        g.DrawString("Таблица символов  (сверху HEX, снизу DEC)  ·  двойной клик — копировать символ", _infoFont, grayBr,
             new RectangleF(m, _captionY + oy, Width - 2 * m, S(20)), _sfTrim);
 
         if (_rows == 0) return;
@@ -336,7 +364,12 @@ sealed class FontSheet : IDisposable
                 int x = m + c * _cellW;
                 int y = _gridTop + r * _cellH + oy;
 
-                g.DrawRectangle(gridPen, x, y, _cellW - 1, _cellH - 1);
+                if (i == Selected)
+                {
+                    g.FillRectangle(selBr, x + 1, y + 1, _cellW - 2, _cellH - 2);
+                    g.DrawRectangle(selPen, x, y, _cellW - 1, _cellH - 1);
+                }
+                else g.DrawRectangle(gridPen, x, y, _cellW - 1, _cellH - 1);
 
                 var st = g.Save();
                 try
